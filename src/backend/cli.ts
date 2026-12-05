@@ -10,6 +10,20 @@ export interface CliResult {
 /** Go log lines ("2026/09/22 21:57:33 portmap: ...") precede some errors; they are noise here. */
 const LOG_LINE = /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} /;
 
+/** Printed first by every command after an upgrade, until tailscaled restarts. */
+const VERSION_MISMATCH =
+  /^Warning: client version "[^"]*" != tailscaled server version "[^"]*"\n/m;
+
+/**
+ * Drop the version warning, so errors and parsers see what the command itself printed. Tailscale
+ * prints it to stderr ahead of everything else while the CLI is newer than the running daemon.
+ */
+export function withoutVersionWarning<T extends CliResult>(res: T): T {
+  return VERSION_MISMATCH.test(res.stderr)
+    ? { ...res, stderr: res.stderr.replace(VERSION_MISMATCH, "") }
+    : res;
+}
+
 /** Turn a failed CLI result into a BackendError with an actionable hint where one exists. */
 export function cliError(res: CliResult, what: string): BackendError {
   if (res.timedOut) return new BackendError(`${what}: timed out`);

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { cliError, unsupported } from "../src/backend/cli";
+import {
+  cliError,
+  unsupported,
+  withoutVersionWarning,
+} from "../src/backend/cli";
 import { parseDnsStatus } from "../src/backend/dns";
 import { parseNetcheck } from "../src/backend/netcheck";
 import {
@@ -505,6 +509,20 @@ describe("CLI errors", () => {
     expect(e.message).toBe(
       "tailscale up: changing settings via 'tailscale up' requires mentioning all",
     );
+  });
+
+  test("drops the version warning tailscale prints until tailscaled restarts", () => {
+    const warned = withoutVersionWarning(
+      res(
+        'Warning: client version "1.106.4" != tailscaled server version "1.104.7"\npeer not found\n',
+      ),
+    );
+    expect(warned.stderr).toBe("peer not found\n");
+    expect(cliError(warned, "tailscale whois").message).toBe(
+      "tailscale whois: peer not found",
+    );
+    const plain = res("peer not found\n");
+    expect(withoutVersionWarning(plain)).toBe(plain);
   });
 
   test("timeouts and a stopped daemon", () => {

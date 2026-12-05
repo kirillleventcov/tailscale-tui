@@ -11,7 +11,7 @@ import { run, type RunResult } from "./exec";
 import { icmpPing } from "./icmp";
 import { MullvadRelays } from "./mullvad";
 import { BackendError, type Backend, type PingResult } from "./types";
-import { cliError, type CliResult } from "./cli";
+import { cliError, withoutVersionWarning, type CliResult } from "./cli";
 import { Sudo, type SudoMode, type SudoPrompt } from "./sudo";
 
 const KNOWN_PATHS = [
@@ -85,9 +85,9 @@ export class TailscaleBackend implements Backend {
   ): Promise<RunResult> {
     const cmd = [this.bin, ...args];
     const timeoutMs = opts.timeoutMs ?? this.timeoutMs;
-    return opts.privileged
-      ? this.sudo.run(cmd, timeoutMs)
-      : run(cmd, timeoutMs);
+    return (
+      opts.privileged ? this.sudo.run(cmd, timeoutMs) : run(cmd, timeoutMs)
+    ).then(withoutVersionWarning);
   }
 
   /** Files written through sudo belong to root; give them to the user running the app. */
