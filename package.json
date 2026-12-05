@@ -1,6 +1,6 @@
 {
   "name": "tailscale-exit-node-tui",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tailscale in your terminal, exit nodes first: a dashboard, exit nodes, devices, network diagnostics, sharing and settings. Keyboard and mouse driven.",
   "type": "module",
   "license": "MIT",
