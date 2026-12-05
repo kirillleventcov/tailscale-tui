@@ -248,6 +248,16 @@ describe("devices", () => {
     expect(h.backend.calls).toEqual(["set --exit-node=100.64.0.20"]);
   });
 
+  test("the session's handshake shows as its encryption", async () => {
+    const h = await boot({ view: "devices" });
+    await h.select("nas");
+    expect(h.frame()).toMatch(/Encryption\s+post-quantum ML-KEM-768/);
+    await h.select("home-server");
+    expect(h.frame()).toMatch(/Encryption\s+WireGuard/);
+    await h.select("pixel-8");
+    expect(h.frame()).not.toContain("Encryption");
+  });
+
   test("p pings the selection and shows how", async () => {
     const h = await boot({ view: "devices" });
     await h.select("nas");

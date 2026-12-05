@@ -344,6 +344,11 @@ describe("tailscale status --json: devices", () => {
     expect(nas.taildrop).toBe(true);
     expect(nas.routes).toEqual(["192.168.1.0/24"]);
     expect(nas.inSession).toBe(true);
+    expect(nas.protocol).toBe("wg-v1-ts-pqh-v1");
+    expect(s.peers.find((p) => p.name === "home-server")!.protocol).toBe(
+      "wg-v1",
+    );
+    expect(s.peers.find((p) => p.name === "pixel-8")!.protocol).toBeUndefined();
     expect(s.peers.find((p) => p.name === "fi-hel-wg-203")!.taildrop).toBe(
       false,
     );

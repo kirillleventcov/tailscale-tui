@@ -36,7 +36,13 @@ import {
   type ListColumn,
 } from "../ui";
 import { untilLabel } from "./home";
-import { latencyChunk, pathLabel, statusChunk, statusDot } from "./exit-nodes";
+import {
+  encryptionChunks,
+  latencyChunk,
+  pathLabel,
+  statusChunk,
+  statusDot,
+} from "./exit-nodes";
 import { ListView } from "./list-view";
 
 /** A row of the list: a peer, or this device (which is not in the Peer map). */
@@ -500,6 +506,7 @@ export class DevicesView extends ListView<Device> {
             ch(`↓ ${humanBytes(p.rxBytes)}  ↑ ${humanBytes(p.txBytes)}`),
           );
         if (p.lastHandshake) L.kvText("Handshake", relTime(p.lastHandshake));
+        if (p.protocol) L.kv("Encryption", ...encryptionChunks(p.protocol));
       } else
         L.kv(
           "Last seen",

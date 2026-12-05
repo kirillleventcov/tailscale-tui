@@ -371,6 +371,12 @@ describe("tsexit UI", () => {
     expect(h.frame()).toContain("auto, chosen by Tailscale");
   });
 
+  test("the exit node in use shows its session's encryption", async () => {
+    const h = await boot(120, 40, { exitNodeId: "nFIHEL203CNTRL" });
+    expect(h.selectedName()).toBe("fi-hel-wg-203");
+    expect(h.frame()).toMatch(/Encryption\s+WireGuard/);
+  });
+
   test("LAN toggle and help overlay", async () => {
     const h = await boot();
     expect(h.frame()).toContain("LAN off");

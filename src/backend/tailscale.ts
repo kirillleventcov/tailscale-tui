@@ -295,6 +295,7 @@ function parsePeer(key: string, p: unknown, users: Map<string, string>): Peer {
     relay: str(g(p, "Relay")) || undefined,
     curAddr: str(g(p, "CurAddr")) || undefined,
     peerRelay: str(g(p, "PeerRelay")) || undefined,
+    protocol: str(g(p, "Protocol")) || undefined,
     inSession: bool(g(p, "Active")),
     ssh: strList(g(p, "sshHostKeys")).length > 0,
     taildrop: g(p, "TaildropTarget") === TAILDROP_AVAILABLE,

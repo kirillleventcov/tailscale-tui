@@ -39,6 +39,8 @@ export interface Peer {
   curAddr?: string;
   /** Peer relay in use (Tailscale peer relays), when any. */
   peerRelay?: string;
+  /** WireGuard session protocol (Tailscale 1.106+): "wg-v1", or "wg-v1-ts-pqh-v1" when post-quantum. */
+  protocol?: string;
   /** A WireGuard session with the peer is up (the "active" of `tailscale status`). */
   inSession: boolean;
   /** Runs Tailscale SSH (it publishes SSH host keys). */

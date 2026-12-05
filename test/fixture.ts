@@ -47,6 +47,8 @@ interface PeerSpec {
   /** TaildropTargetStatus; 1 means it can receive files. */
   taildrop?: number;
   routes?: string[];
+  /** Runs Tailscale 1.106+ like this device: the session uses the post-quantum handshake. */
+  pq?: boolean;
   /** Measured round-trip time in ms; omitted means no reply. */
   rtt?: number;
   /** Public relay address (Mullvad) or endpoint (tailnet) the ping reply comes from. */
@@ -119,6 +121,7 @@ export const TAILNET_PEERS: PeerSpec[] = [
     exitNodeOption: false,
     ssh: true,
     taildrop: 1,
+    pq: true,
     routes: ["192.168.1.0/24"],
     curAddr: "192.168.1.10:41641",
     lastSeen: h(12),
@@ -289,6 +292,7 @@ function peerJson(
 ): Record<string, unknown> {
   const mullvad = p.mullvad === true;
   const online = p.online ?? true;
+  const session = p.id === activeId || (online && !!p.curAddr);
   const json: Record<string, unknown> = {
     ID: p.id,
     PublicKey: `nodekey:${p.id.toLowerCase()}`,
@@ -311,7 +315,7 @@ function peerJson(
     Online: online,
     ExitNode: p.id === activeId,
     ExitNodeOption: p.exitNodeOption ?? true,
-    Active: p.id === activeId || (online && !!p.curAddr),
+    Active: session,
     TaildropTarget: p.taildrop ?? (mullvad ? 9 : online ? 1 : 5),
     Created: "2026-01-12T09:30:00Z",
   };
@@ -319,6 +323,8 @@ function peerJson(
     json.sshHostKeys = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFD/A1nhozBWREbVfp31ipRNXmSUl8pGVbr+0JV0TXEx",
     ];
+  // Tailscale 1.106 names the session's handshake, and leaves it out without a session.
+  if (session) json.Protocol = p.pq ? "wg-v1-ts-pqh-v1" : "wg-v1";
   if (p.routes) json.PrimaryRoutes = p.routes;
   if (p.expired) json.Expired = true;
   if (p.keyExpiry) json.KeyExpiry = p.keyExpiry;

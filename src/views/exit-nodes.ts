@@ -163,6 +163,17 @@ export function pathLabel(n: ExitNode): string {
   return n.active ? "negotiating path…" : "—";
 }
 
+/** The WireGuard handshake of the session, from `Protocol` (Tailscale 1.106+). */
+export function encryptionChunks(protocol: string): TextChunk[] {
+  if (protocol === "wg-v1-ts-pqh-v1")
+    return [
+      ch("post-quantum", { fg: theme.green }),
+      ch(" ML-KEM-768", { fg: theme.textDim }),
+    ];
+  if (protocol === "wg-v1") return [ch("WireGuard")];
+  return [ch(protocol, { fg: theme.textDim })];
+}
+
 // ---------------------------------------------------------------------------
 // View
 // ---------------------------------------------------------------------------
@@ -666,6 +677,7 @@ export class ExitNodesView implements View {
     );
     if (n.lastHandshake) line("Handshake", ch(relTime(n.lastHandshake)));
     line("Path", ch(fit(pathLabel(n), valW), { fg: theme.textDim }));
+    if (n.protocol) line("Encryption", ...encryptionChunks(n.protocol));
     line(
       "Traffic",
       ch(`↓ ${humanBytes(n.rxBytes)}  ↑ ${humanBytes(n.txBytes)}`),
