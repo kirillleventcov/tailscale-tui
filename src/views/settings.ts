@@ -10,6 +10,7 @@ import {
   type Prefs,
   type Profile,
 } from "../backend/prefs";
+import { checkUpdate, type Updater } from "../backend/update";
 import { fit, truncate } from "../format";
 import { NAME } from "../meta";
 import { theme } from "../theme";
@@ -260,6 +261,8 @@ export class SettingsView extends ListView<Item> {
   private prefsError: string | null = null;
   private profiles: Profile[] | null = null;
   private profilesError: string | null = null;
+  /** Whether `tailscale update` works here; asked once, it does not change while running. */
+  private updater: Updater | null = null;
   private btnMain!: Chip;
   private btnSecond!: Chip;
 
@@ -310,6 +313,21 @@ export class SettingsView extends ListView<Item> {
   reload(): void {
     void this.loadPrefs();
     void this.loadProfiles();
+    if (!this.updater) void this.loadUpdater();
+  }
+
+  private async loadUpdater(): Promise<void> {
+    try {
+      this.updater = await checkUpdate(this.ctx.backend);
+    } catch {
+      return; // Keep offering tailscale update; a real failure is reported when it runs.
+    }
+    this.render();
+  }
+
+  /** Tailscale refuses to update itself here; the package manager does it. */
+  private get updateElsewhere(): Updater | null {
+    return this.updater?.supported === false ? this.updater : null;
   }
 
   private async loadPrefs(): Promise<void> {
@@ -345,8 +363,7 @@ export class SettingsView extends ListView<Item> {
   /** Linux needs root or the operator for every change; say so once, at the top. */
   private needsOperator(): boolean {
     if (process.platform !== "linux" || !this.prefs) return false;
-    if (process.getuid?.() === 0 || this.ctx.backend.label.includes("sudo"))
-      return false;
+    if (process.getuid?.() === 0) return false;
     const me = process.env.USER ?? "";
     return this.prefs.operator !== me;
   }
@@ -397,6 +414,13 @@ export class SettingsView extends ListView<Item> {
       if (def.linuxOnly && process.platform !== "linux") continue;
       // Older Tailscale versions lack some flags; show only what this one has.
       if (this.prefs && !(def.flag in this.prefs)) continue;
+      // Where Tailscale cannot update itself it cannot auto-update either; keep the row only to turn it off.
+      if (
+        def.flag === "auto-update" &&
+        this.updateElsewhere &&
+        this.prefs?.["auto-update"] !== true
+      )
+        continue;
       if (def.group === "Updates" && group !== "Updates") {
         heading("Updates");
         items.push({ kind: "action", id: "update", label: "Version" });
@@ -649,7 +673,7 @@ export class SettingsView extends ListView<Item> {
         L.blank();
         prose(
           L,
-          `The alternative is starting ${NAME} with --sudo, which needs passwordless sudo.`,
+          `Otherwise ${NAME} asks for your sudo password the first time a change needs root.`,
         );
         return;
       case "login":
@@ -705,7 +729,8 @@ export class SettingsView extends ListView<Item> {
         );
         return;
       }
-      case "update":
+      case "update": {
+        const elsewhere = this.updateElsewhere;
         L.title("Version");
         L.blank();
         L.kvText("Installed", s?.version.split("-")[0] ?? "…");
@@ -716,15 +741,25 @@ export class SettingsView extends ListView<Item> {
             "Available",
             ch("nothing newer reported", { fg: theme.textMuted }),
           );
+        if (elsewhere?.command) L.kvText("Update", elsewhere.command);
         L.blank();
+        if (elsewhere) {
+          prose(L, elsewhere.reason, theme.text);
+          if (elsewhere.command) {
+            L.blank();
+            prose(L, "Enter copies the command.");
+          }
+          return;
+        }
         prose(
           L,
           s?.update
-            ? "Enter installs the new version with tailscale update. Package-managed installs may need the package manager instead."
+            ? "Enter installs the new version with tailscale update."
             : "Tailscale reports new versions when Update check is on.",
           theme.text,
         );
         return;
+      }
     }
   }
 
@@ -775,13 +810,21 @@ export class SettingsView extends ListView<Item> {
               : ["Turn on", btn.primary],
           );
         }
-        case "update":
+        case "update": {
+          const elsewhere = this.updateElsewhere;
+          if (elsewhere)
+            return show(
+              elsewhere.command
+                ? ["Copy command", s?.update ? btn.primary : btn.normal]
+                : null,
+            );
           return s?.update
             ? show([
                 armed === "update" ? "Confirm update" : `Update to ${s.update}`,
                 btn.primary,
               ])
             : show(null);
+        }
       }
     }
     const def = it.def;
@@ -854,9 +897,14 @@ export class SettingsView extends ListView<Item> {
           if (s?.backendState === "Running") void tailscaleDown(this.ctx);
           else void tailscaleUp(this.ctx);
           return;
-        case "update":
-          void this.update();
+        case "update": {
+          const elsewhere = this.updateElsewhere;
+          if (elsewhere?.command)
+            this.ctx.copy(elsewhere.command, "the update command");
+          else if (elsewhere) this.ctx.notify(elsewhere.reason, "info", 6000);
+          else void this.update();
           return;
+        }
       }
     }
     const def = it.def;

@@ -267,6 +267,8 @@ export class NetworkView extends ListView<Item> {
   private dns: DnsStatus | null = null;
   private dnsError: string | null = null;
   private dnsAt = 0;
+  /** This Tailscale is older than `dns status --json`; the DNS section stays hidden. */
+  private dnsMissing = false;
   private btnMeasure!: Chip;
   private btnCopy!: Chip;
   private btnBug!: Chip;
@@ -311,8 +313,10 @@ export class NetworkView extends ListView<Item> {
   }
 
   private async loadDns(): Promise<void> {
+    if (this.dnsMissing) return;
     try {
       this.dns = await dnsStatus(this.ctx.backend);
+      this.dnsMissing = this.dns === null;
       this.dnsError = null;
       this.dnsAt = Date.now();
     } catch (e) {
@@ -339,8 +343,10 @@ export class NetworkView extends ListView<Item> {
         value: "failed",
         explain: nc.error,
       });
-    items.push({ kind: "heading", label: "DNS" });
-    items.push(...dnsChecks(this.dns, this.dnsError));
+    if (!this.dnsMissing) {
+      items.push({ kind: "heading", label: "DNS" });
+      items.push(...dnsChecks(this.dns, this.dnsError));
+    }
     items.push({ kind: "heading", label: "Health" });
     const health = this.ctx.state?.health ?? [];
     if (health.length === 0)

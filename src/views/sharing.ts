@@ -827,6 +827,7 @@ export class SharingView extends ListView<Item> {
         );
         if (res.code !== 0) throw cliError(res, "tailscale file get");
         got = parseFileGet(`${res.stdout}\n${res.stderr}`);
+        await this.ctx.backend.reclaim?.(got.map((f) => f.path));
       },
       {
         refresh: false,

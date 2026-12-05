@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { parseTime } from "../format";
 import type {
   ExitNode,
@@ -12,6 +12,7 @@ import { icmpPing } from "./icmp";
 import { MullvadRelays } from "./mullvad";
 import { BackendError, type Backend, type PingResult } from "./types";
 import { cliError, type CliResult } from "./cli";
+import { Sudo, type SudoMode, type SudoPrompt } from "./sudo";
 
 const KNOWN_PATHS = [
   "/usr/bin/tailscale",
@@ -39,8 +40,8 @@ export function findTailscaleBinary(): string | null {
 
 export interface TailscaleBackendOptions {
   bin: string;
-  /** Prefix privileged commands (`tailscale set ...`) with `sudo -n`. */
-  sudo?: boolean;
+  /** When privileged commands (`tailscale set ...`) go through sudo. Default "auto". */
+  sudo?: SudoMode;
   timeoutMs?: number;
   /** Measure Mullvad nodes with ICMP to their relay's public address (needs api.mullvad.net). Default true. */
   mullvadPing?: boolean;
@@ -48,34 +49,68 @@ export interface TailscaleBackendOptions {
 
 const PING_TIMEOUT_SEC = 3;
 
+/** sudo can help: not Windows, not already root, and sudo is installed. */
+function sudoAvailable(): boolean {
+  return (
+    process.platform !== "win32" &&
+    process.getuid?.() !== 0 &&
+    Bun.which("sudo") !== null
+  );
+}
+
 export class TailscaleBackend implements Backend {
-  readonly label: string;
   private readonly bin: string;
-  private readonly sudo: boolean;
+  private readonly sudo: Sudo;
   private readonly timeoutMs: number;
   private readonly relays: MullvadRelays | null;
 
   constructor(opts: TailscaleBackendOptions) {
     this.bin = opts.bin;
-    this.sudo = opts.sudo ?? false;
+    this.sudo = new Sudo(sudoAvailable() ? (opts.sudo ?? "auto") : "never", run);
     this.timeoutMs = opts.timeoutMs ?? 10_000;
     this.relays = opts.mullvadPing === false ? null : new MullvadRelays();
-    this.label = this.sudo ? "tailscale (sudo)" : "tailscale";
+  }
+
+  get label(): string {
+    return this.sudo.active ? "tailscale (sudo)" : "tailscale";
+  }
+
+  setSudoPrompt(prompt: SudoPrompt): void {
+    this.sudo.setPrompt(prompt);
   }
 
   private run(
     args: string[],
     opts: { privileged?: boolean; timeoutMs?: number } = {},
   ): Promise<RunResult> {
-    const usesSudo =
-      opts.privileged === true && this.sudo && process.platform !== "win32";
-    const cmd = usesSudo
-      ? ["sudo", "-n", this.bin, ...args]
-      : [this.bin, ...args];
-    return run(cmd, opts.timeoutMs ?? this.timeoutMs);
+    const cmd = [this.bin, ...args];
+    const timeoutMs = opts.timeoutMs ?? this.timeoutMs;
+    return opts.privileged
+      ? this.sudo.run(cmd, timeoutMs)
+      : run(cmd, timeoutMs);
   }
 
-  /** Run `tailscale <args...>`; `privileged` commands honor --sudo. */
+  /** Files written through sudo belong to root; give them to the user running the app. */
+  async reclaim(paths: string[]): Promise<void> {
+    const uid = process.getuid?.();
+    const gid = process.getgid?.();
+    if (!this.sudo.active || uid === undefined || gid === undefined) return;
+    const theirs = paths.filter((p) => {
+      try {
+        return statSync(p).uid !== uid;
+      } catch {
+        return false;
+      }
+    });
+    if (theirs.length === 0) return;
+    const res = await run(
+      ["sudo", "-n", "chown", `${uid}:${gid}`, "--", ...theirs],
+      15_000,
+    );
+    if (res.code !== 0) throw cliError(res, "take ownership of received files");
+  }
+
+  /** Run `tailscale <args...>`; `privileged` commands go through sudo when they need root. */
   cli(
     args: string[],
     opts: { privileged?: boolean; timeoutMs?: number } = {},

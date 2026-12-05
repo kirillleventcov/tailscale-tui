@@ -2,13 +2,14 @@
 import { createCliRenderer } from "@opentui/core";
 import { App } from "./app";
 import { TailscaleBackend, findTailscaleBinary } from "./backend/tailscale";
+import type { SudoMode } from "./backend/sudo";
 import { BackendError } from "./backend/types";
 import { NAME, VERSION } from "./meta";
 import { theme } from "./theme";
 import type { ViewId } from "./view";
 
 interface Cli {
-  sudo: boolean;
+  sudo: SudoMode;
   refresh: number;
   details: boolean;
   mullvadPing: boolean;
@@ -37,7 +38,8 @@ Usage: ${NAME} [view] [options]
 Views: home (default), exit, devices, network, sharing, settings
 
 Options:
-  --sudo              Prefix state-changing commands with "sudo -n" (passwordless sudo required)
+  --sudo              Run every change through sudo from the start
+  --no-sudo           Never use sudo; changes then need root or the operator user
   --bin <path>        Path to the tailscale CLI (default: $TAILSCALE_BIN, PATH, known locations)
   --refresh <sec>     Auto-refresh interval in seconds (default 5, 0 disables)
   --no-details        Start with the exit-node details panel hidden (toggle with i)
@@ -48,14 +50,15 @@ Options:
 Keys: 1-6 switch views, arrows/jk move, Enter acts on the selection, / search,
       r refresh, ? every key and mouse gesture, q quit.
 
-On Linux, changing settings needs root or an operator user. Run once:
+On Linux, changing Tailscale needs root or the operator user. ${NAME} asks for your
+sudo password the first time a change needs it. To never be asked, run once:
   sudo tailscale set --operator=$USER
 `;
 }
 
 function parseArgs(argv: string[]): Cli {
   const cli: Cli = {
-    sudo: false,
+    sudo: "auto",
     refresh: 5,
     details: true,
     mullvadPing: true,
@@ -83,7 +86,10 @@ function parseArgs(argv: string[]): Cli {
     }
     switch (flag) {
       case "--sudo":
-        cli.sudo = true;
+        cli.sudo = "always";
+        break;
+      case "--no-sudo":
+        cli.sudo = "never";
         break;
       case "--bin":
         cli.bin = value();

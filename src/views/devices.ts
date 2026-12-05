@@ -712,6 +712,7 @@ export class DevicesView extends ListView<Device> {
             const res = await this.ctx.backend.cli(
               ["file", "cp", path, `${p.ip || p.name}:`],
               {
+                privileged: true,
                 timeoutMs: 30 * 60_000,
               },
             );

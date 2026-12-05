@@ -1,4 +1,4 @@
-import { parseJson } from "./cli";
+import { parseJson, unsupported } from "./cli";
 import type { Backend } from "./types";
 
 /** `tailscale dns status --json`, reduced to what the Network view shows. */
@@ -60,9 +60,11 @@ export function parseDnsStatus(raw: unknown): DnsStatus {
   };
 }
 
-export async function dnsStatus(backend: Backend): Promise<DnsStatus> {
+/** Null when this Tailscale is older than `dns status --json` (1.96). */
+export async function dnsStatus(backend: Backend): Promise<DnsStatus | null> {
   const res = await backend.cli(["dns", "status", "--json"], {
     timeoutMs: 8000,
   });
+  if (unsupported(res)) return null;
   return parseDnsStatus(parseJson(res, "tailscale dns status"));
 }

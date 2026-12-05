@@ -4,9 +4,11 @@
 // have no OS, a zero LastSeen and a Location block, as in real output. Every other command the
 // views run (get, set, netcheck, dns status, serve, drive, file, switch, up, down, login, logout,
 // bugreport) answers with output in the shape the real CLI prints, and changes state the way
-// tailscaled would.
+// tailscaled would. Privileged commands go through the real Sudo logic against a simulated sudo
+// that has a password cached once an interactive `sudo -v` succeeded.
 import { parseStatus } from "../src/backend/tailscale";
 import type { CliResult } from "../src/backend/cli";
+import { Sudo, type SudoPrompt } from "../src/backend/sudo";
 import {
   BackendError,
   type Backend,
@@ -350,8 +352,12 @@ export interface FixtureOptions {
   serve?: Record<string, unknown>;
   /** Files waiting in the Taildrop inbox. */
   inbox?: { name: string; bytes: number }[];
-  /** State-changing commands fail with access denied, as without root or the operator. */
+  /** Privileged commands fail with access denied unless run through sudo, as without the operator. */
   denied?: boolean;
+  /** Installed from Arch packages: `tailscale update` refuses and points to pacman. */
+  archLinux?: boolean;
+  /** false: `dns status` has no --json, as before Tailscale 1.96. */
+  dnsJson?: boolean;
 }
 
 /** `tailscale get --json` on a fresh Linux install, as Tailscale 1.102 prints it. */
@@ -399,6 +405,17 @@ Report:
 		- sfo: 170.8ms (San Francisco)
 `;
 
+/** `tailscale update` on Arch-based distros (Tailscale 1.104.7), with or without --dry-run. */
+export const ARCH_UPDATE_REFUSED = `individual package updates are not supported on Arch-based distros, only full-system updates are: https://wiki.archlinux.org/title/System_maintenance#Partial_upgrades_are_unsupported.
+you can use "pacman --sync --refresh --sysupgrade" or "pacman -Syu" to upgrade the system, including Tailscale.
+`;
+
+/** Go's flag package rejecting `dns status --json` before 1.96 (exit code 2), then the usage. */
+const DNS_NO_JSON = `flag provided but not defined: -json
+USAGE
+  tailscale dns status [flags]
+`;
+
 const ACCESS_DENIED =
   "Access denied: prefs write access denied\n\nUse 'sudo tailscale set'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once.\n";
 
@@ -421,15 +438,24 @@ const READS = [
   /^get/,
   /^netcheck/,
   /^dns status/,
+  /^update --dry-run/,
   /^serve status/,
   /^drive list/,
   /^switch --list/,
 ];
 
+const isRead = (args: string[]) => READS.some((re) => re.test(args.join(" ")));
+
 export class FixtureBackend implements Backend {
-  readonly label = "fixture";
   /** Every state-changing command the app ran, in order, as `tailscale` arguments. */
   readonly calls: string[] = [];
+  /** Privileged commands that ran as root through `sudo -n`, as `tailscale` arguments. */
+  readonly asRoot: string[] = [];
+  /** Paths handed back to the user after a privileged command wrote them as root. */
+  readonly reclaimed: string[] = [];
+  /** sudo has a password cached: an interactive `sudo -v` succeeded. */
+  sudoCached = false;
+  private readonly sudo = new Sudo("auto", (argv) => this.exec(argv), 0);
   /** Read-only commands, in order. */
   readonly reads: string[] = [];
   readonly peers: PeerSpec[];
@@ -445,6 +471,8 @@ export class FixtureBackend implements Backend {
   serve: Record<string, unknown>;
   inbox: { name: string; bytes: number }[];
   denied: boolean;
+  readonly archLinux: boolean;
+  readonly dnsJson: boolean;
   profiles = [
     {
       id: "a1b2",
@@ -478,6 +506,8 @@ export class FixtureBackend implements Backend {
     this.serve = opts.serve ?? {};
     this.inbox = opts.inbox ?? [];
     this.denied = opts.denied ?? false;
+    this.archLinux = opts.archLinux ?? false;
+    this.dnsJson = opts.dnsJson ?? true;
     this.delayMs = opts.delayMs ?? 0;
   }
 
@@ -582,6 +612,24 @@ export class FixtureBackend implements Backend {
     return parseStatus(this.statusJson(), this.prefsJson());
   }
 
+  get label(): string {
+    return this.sudo.active ? "fixture (sudo)" : "fixture";
+  }
+
+  setSudoPrompt(prompt: SudoPrompt): void {
+    this.sudo.setPrompt(prompt);
+  }
+
+  async reclaim(paths: string[]): Promise<void> {
+    if (this.sudo.active) this.reclaimed.push(...paths);
+  }
+
+  /** An interactive command finished in the terminal; a successful `sudo -v` caches the password. */
+  interactive(argv: string[], code: number): void {
+    if (code === 0 && argv[0] === "sudo" && argv[1] === "-v")
+      this.sudoCached = true;
+  }
+
   command(args: string[]): string[] {
     return ["tailscale", ...args];
   }
@@ -592,13 +640,27 @@ export class FixtureBackend implements Backend {
   ): Promise<CliResult> {
     await this.delay();
     const cmd = args.join(" ");
-    if (READS.some((re) => re.test(cmd))) {
-      this.reads.push(cmd);
-      return this.read(args);
+    if (isRead(args)) this.reads.push(cmd);
+    else this.calls.push(`${opts?.privileged ? "sudo " : ""}${cmd}`);
+    if (!opts?.privileged) return this.answer(args);
+    return this.sudo.run(["tailscale", ...args], opts.timeoutMs ?? 10_000);
+  }
+
+  /** What a process prints: `tailscale` as this user, or `sudo -n tailscale` as root. */
+  private async exec(argv: string[]): Promise<CliResult> {
+    if (argv[0] === "sudo") {
+      if (!this.sudoCached) return fail("sudo: a password is required\n");
+      if (argv[2] === "-v") return ok();
+      const args = argv.slice(3);
+      this.asRoot.push(args.join(" "));
+      return this.answer(args);
     }
-    this.calls.push(`${opts?.privileged ? "sudo " : ""}${cmd}`);
-    if (this.denied && opts?.privileged) return fail(ACCESS_DENIED);
-    return this.write(args);
+    if (this.denied) return fail(ACCESS_DENIED);
+    return this.answer(argv.slice(1));
+  }
+
+  private answer(args: string[]): CliResult {
+    return isRead(args) ? this.read(args) : this.write(args);
   }
 
   private read(args: string[]): CliResult {
@@ -617,6 +679,12 @@ export class FixtureBackend implements Backend {
         ),
       );
     if (a === "netcheck") return ok(NETCHECK_OUTPUT);
+    if (a === "dns" && !this.dnsJson) return fail(DNS_NO_JSON, 2);
+    if (a === "update")
+      // Without root a dry run on a system Tailscale can update stops at the root check.
+      return fail(
+        this.archLinux ? ARCH_UPDATE_REFUSED : "must be root; use sudo\n",
+      );
     if (a === "dns")
       return ok(
         JSON.stringify({
@@ -690,9 +758,14 @@ export class FixtureBackend implements Backend {
         return ok(
           "BUG-1b7641a16971a9cd75822c0ed8043fee70ae88cf05c52981dc220eb96a5c49a8-20260922190000Z-a1b2c3d4e5f6a7b8\n",
         );
-      case "update":
+      case "update": {
+        if (this.archLinux) return fail(ARCH_UPDATE_REFUSED);
+        const ver = this.update;
         this.update = null;
-        return ok("Updating Tailscale from 1.102.4 to 1.104.0\n");
+        return ok(
+          `Updating Tailscale from 1.102.4 to ${ver}; --yes given, continuing without prompts.\n`,
+        );
+      }
       case "file":
         if (b === "cp") return ok();
         if (b === "get") {

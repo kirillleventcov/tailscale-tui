@@ -1,4 +1,3 @@
-import { NAME } from "../meta";
 import { BackendError } from "./types";
 
 export interface CliResult {
@@ -27,14 +26,14 @@ export function cliError(res: CliResult, what: string): BackendError {
     return new BackendError(
       `${what}: ${reason}`,
       reason === "access denied"
-        ? `Run once: sudo tailscale set --operator=$USER   (or start ${NAME} with --sudo)`
+        ? "Run once: sudo tailscale set --operator=$USER"
         : 'Add the "drive:share" attribute to this node in the tailnet policy file',
     );
   }
   if (lower.includes("sudo") && lower.includes("password")) {
     return new BackendError(
       `${what}: sudo needs a password`,
-      "Use passwordless sudo, or: sudo tailscale set --operator=$USER",
+      "To change Tailscale without sudo, run once: sudo tailscale set --operator=$USER",
     );
   }
   if (
@@ -53,6 +52,14 @@ export function cliError(res: CliResult, what: string): BackendError {
       .map((l) => l.trim())
       .find((l) => l && !LOG_LINE.test(l)) ?? all;
   return new BackendError(`${what}: ${line.replace(/^error:\s*/i, "")}`);
+}
+
+/** The installed CLI predates the subcommand or flag: Go's flag parser or ffcli rejected it. */
+export function unsupported(res: CliResult): boolean {
+  return (
+    res.code !== 0 &&
+    /flag provided but not defined|unknown subcommand/.test(res.stderr)
+  );
 }
 
 /** Parse stdout as JSON; a failed command or garbage becomes a BackendError. */

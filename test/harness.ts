@@ -64,7 +64,9 @@ export async function boot(
     view: opts.view ?? "home",
     spawn: async (argv) => {
       spawned.push(argv);
-      return opts.spawnCode ?? 0;
+      const code = opts.spawnCode ?? 0;
+      backend.interactive(argv, code);
+      return code;
     },
   });
   await app.start();

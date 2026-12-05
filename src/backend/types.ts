@@ -1,5 +1,6 @@
 import type { ExitNode, Peer, TailscaleState } from "../model";
 import type { CliResult } from "./cli";
+import type { SudoPrompt } from "./sudo";
 
 export interface PingResult {
   /** Round-trip time in milliseconds, or null when there was no reply. */
@@ -13,11 +14,18 @@ export interface Backend {
   readonly label: string;
   /** Full status snapshot: self, exit-node capable peers, current exit node, prefs. */
   status(): Promise<TailscaleState>;
-  /** Run `tailscale <args...>`; `privileged` commands are prefixed with `sudo -n` under --sudo. */
+  /**
+   * Run `tailscale <args...>`. `privileged` commands are retried through sudo when Tailscale says
+   * they need root (see sudo.ts), and keep using it from then on.
+   */
   cli(
     args: string[],
     opts?: { privileged?: boolean; timeoutMs?: number },
   ): Promise<CliResult>;
+  /** How privileged commands ask for the sudo password; without it they never ask. */
+  setSudoPrompt?(prompt: SudoPrompt): void;
+  /** Hand files a privileged command wrote (as root, through sudo) back to the user. */
+  reclaim?(paths: string[]): Promise<void>;
   /** argv for an interactive `tailscale` command that takes over the terminal (ssh). */
   command(args: string[]): string[];
   /** DNS name of the exit node Tailscale suggests, or null when there is none. */

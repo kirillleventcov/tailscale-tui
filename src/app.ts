@@ -142,6 +142,7 @@ export class App {
     this.refreshMs = opts.refreshMs ?? 5000;
     this.version = opts.version ?? "dev";
     this.spawn = opts.spawn;
+    this.backend.setSudoPrompt?.(() => this.askSudo());
     this.done = new Promise<void>((resolve) => {
       this.resolveDone = resolve;
     });
@@ -925,12 +926,29 @@ export class App {
     });
   }
 
+  /**
+   * A command needs root and sudo has no password cached. sudo reads it from the terminal, so the
+   * UI steps aside; only an action the user is waiting on may ask, never a background refresh.
+   */
+  private async askSudo(): Promise<boolean> {
+    if (!this.busy || this.stopped) return false;
+    const code = await this.runInteractive(
+      ["sudo", "-v"],
+      `${this.busy} needs root. sudo asks for your password once; ${NAME} keeps using sudo for changes until you quit.\n` +
+        `To change Tailscale without sudo, make yourself the operator under Settings.`,
+    );
+    return code === 0;
+  }
+
   private async runInteractive(
     argv: string[],
     banner: string,
   ): Promise<number> {
     if (this.spawn) return this.spawn(argv);
     this.r.suspend();
+    // The suspended renderer drops its signal handlers; Ctrl+C belongs to the child here.
+    const ignore = () => {};
+    process.on("SIGINT", ignore);
     try {
       process.stdout.write(`\x1b[2J\x1b[H\x1b[2m${banner}\x1b[0m\n\n`);
       const proc = Bun.spawn(argv, {
@@ -957,6 +975,7 @@ export class App {
       this.later(0, () => this.notify(errText(e), "error", 6000));
       return 1;
     } finally {
+      process.off("SIGINT", ignore);
       this.r.resume();
       this.layout();
       void this.refresh();

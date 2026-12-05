@@ -120,13 +120,17 @@ bun run build        # dist/tsexit
 
 ### Permissions
 
-Reading status needs no privileges, but changing anything (`tailscale set`, `up`, `down`, `switch`, `serve`, `file get`...) needs root or an operator user on Linux. Do this once, or press `Enter` on "Make me the operator" in Settings, which runs it for you:
+Reading status needs no privileges, but changing anything (`tailscale set`, `up`, `down`, `switch`, `serve`, `file get`...) needs root or an operator user on Linux.
+
+When Tailscale refuses a change, tsexit leaves the UI for a moment and lets `sudo` ask for your password in the terminal, then retries. From then on changes go through `sudo -n` until you quit, and tsexit keeps sudo's credentials fresh so you are asked once per session. Only an action you started asks; background refreshes never do. Files received with Taildrop through sudo are handed back to you with `chown`.
+
+To never be asked, make yourself the operator once, or press `Enter` on "Make me the operator" in Settings, which runs it for you:
 
 ```sh
 sudo tailscale set --operator=$USER
 ```
 
-Alternatively start with `--sudo`, which prefixes state-changing commands with `sudo -n` and therefore needs passwordless sudo.
+Taildrive shares created through sudo are served as root; with the operator set they are served as you. `--sudo` uses sudo for every change from the start; `--no-sudo` never uses it.
 
 ## Options
 
@@ -135,7 +139,8 @@ tsexit [view] [options]
 
 Views: home (default), exit, devices, network, sharing, settings
 
---sudo              Prefix state-changing commands with "sudo -n"
+--sudo              Run every change through sudo from the start
+--no-sudo           Never use sudo; changes then need root or the operator user
 --bin <path>        Path to the tailscale CLI (default: $TAILSCALE_BIN, PATH, known locations)
 --refresh <sec>     Auto-refresh interval in seconds (default 5, 0 disables)
 --no-details        Start with the exit-node details panel hidden (toggle with i)
@@ -202,7 +207,7 @@ Mouse support needs a terminal that reports mouse events, which is nearly all of
 | Tailscale on and off                              | `tailscale up`, `tailscale down`                                                            |
 | Log in, accounts, log out                         | `tailscale login`, `tailscale switch`, `tailscale logout`                                   |
 | Settings                                          | `tailscale get --json`, `tailscale set --<flag>=<value>`                                    |
-| Update                                            | `tailscale update --yes`                                                                    |
+| Update                                            | `tailscale update --dry-run` (can it update itself?), `tailscale update --yes`              |
 | SSH                                               | `tailscale ssh user@device` or `ssh user@device`                                            |
 | Send and receive files                            | `tailscale file cp`, `tailscale file get`                                                   |
 | Network checks                                    | `tailscale netcheck`, `tailscale dns status --json`                                         |

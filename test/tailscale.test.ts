@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { icmpPingCommand, parseIcmpPing } from "../src/backend/icmp";
 import { parseRelayList } from "../src/backend/mullvad";
 import { parsePong, parseStatus, parseSuggest } from "../src/backend/tailscale";
+import { Sudo } from "../src/backend/sudo";
+import type { CliResult } from "../src/backend/cli";
 
 // Shapes taken from `tailscale status --json` on Tailscale 1.102.
 const statusFixture = {
@@ -308,5 +310,100 @@ describe("parseRelayList", () => {
     expect(map.get("us-lax-wg-402")).toBe("23.234.85.127");
     expect(map.size).toBe(2);
     expect(parseRelayList({ not: "a list" }).size).toBe(0);
+  });
+});
+
+describe("Sudo", () => {
+  const out = (code: number, stderr = ""): CliResult => ({
+    code,
+    stdout: "",
+    stderr,
+    timedOut: false,
+  });
+  const DENIED = out(1, "Access denied: prefs write access denied\n");
+  const NO_PASSWORD = out(1, "sudo: a password is required\n");
+
+  /** A machine where tailscale needs root and sudo remembers a password once `ask` succeeds. */
+  function machine(opts: { cached?: boolean; answer?: boolean } = {}) {
+    let cached = opts.cached ?? false;
+    const ran: string[] = [];
+    let asked = 0;
+    const exec = async (argv: string[]) => {
+      ran.push(argv.join(" "));
+      if (argv[0] !== "sudo") return DENIED;
+      return cached ? out(0) : NO_PASSWORD;
+    };
+    const prompt = async () => {
+      asked++;
+      await Bun.sleep(1);
+      if (opts.answer ?? true) cached = true;
+      return opts.answer ?? true;
+    };
+    return { exec, prompt, ran, asked: () => asked };
+  }
+
+  test("auto: a refused command asks once, retries through sudo and keeps using it", async () => {
+    const m = machine();
+    const sudo = new Sudo("auto", m.exec, 0);
+    sudo.setPrompt(m.prompt);
+    expect((await sudo.run(["tailscale", "up"], 1000)).code).toBe(0);
+    expect(sudo.active).toBe(true);
+    expect((await sudo.run(["tailscale", "down"], 1000)).code).toBe(0);
+    expect(m.asked()).toBe(1);
+    expect(m.ran).toEqual([
+      "tailscale up",
+      "sudo -n tailscale up",
+      "sudo -n tailscale up",
+      "sudo -n tailscale down",
+    ]);
+  });
+
+  test("auto: a password sudo already has is used without asking", async () => {
+    const m = machine({ cached: true });
+    const sudo = new Sudo("auto", m.exec, 0);
+    sudo.setPrompt(m.prompt);
+    expect((await sudo.run(["tailscale", "up"], 1000)).code).toBe(0);
+    expect(m.asked()).toBe(0);
+  });
+
+  test("commands waiting at the same time share one prompt", async () => {
+    const m = machine();
+    const sudo = new Sudo("auto", m.exec, 0);
+    sudo.setPrompt(m.prompt);
+    const codes = await Promise.all([
+      sudo.run(["tailscale", "up"], 1000),
+      sudo.run(["tailscale", "switch", "--list"], 1000),
+    ]);
+    expect(codes.map((r) => r.code)).toEqual([0, 0]);
+    expect(m.asked()).toBe(1);
+  });
+
+  test("declining keeps Tailscale's refusal and stays off sudo", async () => {
+    const m = machine({ answer: false });
+    const sudo = new Sudo("auto", m.exec, 0);
+    sudo.setPrompt(m.prompt);
+    expect(await sudo.run(["tailscale", "up"], 1000)).toEqual(DENIED);
+    expect(sudo.active).toBe(false);
+  });
+
+  test("without a prompt nothing asks", async () => {
+    const m = machine();
+    const sudo = new Sudo("auto", m.exec, 0);
+    expect(await sudo.run(["tailscale", "up"], 1000)).toEqual(DENIED);
+    expect(m.asked()).toBe(0);
+  });
+
+  test("never runs as the user; always starts with sudo", async () => {
+    const never = machine();
+    const off = new Sudo("never", never.exec, 0);
+    off.setPrompt(never.prompt);
+    expect(await off.run(["tailscale", "up"], 1000)).toEqual(DENIED);
+    expect(never.ran).toEqual(["tailscale up"]);
+
+    const always = machine();
+    const on = new Sudo("always", always.exec, 0);
+    on.setPrompt(always.prompt);
+    expect((await on.run(["tailscale", "up"], 1000)).code).toBe(0);
+    expect(always.ran[0]).toBe("sudo -n tailscale up");
   });
 });

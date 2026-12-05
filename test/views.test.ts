@@ -218,7 +218,7 @@ describe("devices", () => {
     await h.type(file);
     await h.enter();
     await h.waitFor("Sent notes.txt to nas");
-    expect(h.backend.calls).toEqual([`file cp ${file} 100.64.0.25:`]);
+    expect(h.backend.calls).toEqual([`sudo file cp ${file} 100.64.0.25:`]);
   });
 
   test("a missing file keeps the prompt open with an error", async () => {
@@ -281,6 +281,15 @@ describe("network", () => {
     await h.select("sfo");
     expect(h.frame()).toContain("DERP relay region");
     expect(h.frame()).toContain("5 of 5");
+  });
+
+  test("hides DNS when this Tailscale has no dns status --json", async () => {
+    const h = await boot({ view: "network", fixture: { dnsJson: false } });
+    await h.waitFor("RELAYS (DERP)");
+    const f = h.frame();
+    expect(f).not.toContain("MagicDNS");
+    expect(f).not.toContain("flag provided");
+    expect(f).toMatch(/✓ UDP\s+works/);
   });
 
   test("b creates a bug report and copies its ID", async () => {
@@ -378,11 +387,37 @@ describe("settings", () => {
     ]);
   });
 
-  test("access denied errors carry the operator hint", async () => {
+  test("a refused change asks for the sudo password, then runs through sudo", async () => {
     const h = await boot({ view: "settings", fixture: { denied: true } });
+    // Loading the accounts was refused too, but a background load never asks.
+    expect(h.backend.reads).toContain("switch --list --json");
+    expect(h.spawned).toEqual([]);
+    await h.select("Accept routes");
+    await h.enter();
+    await h.waitFor("Accept routes: on");
+    expect(h.spawned).toEqual([["sudo", "-v"]]);
+    expect(h.backend.label).toBe("fixture (sudo)");
+    // From now on changes go straight through sudo.
+    await h.enter();
+    await h.waitFor("Accept routes: off");
+    expect(h.spawned).toHaveLength(1);
+    expect(h.backend.asRoot.filter((c) => c.startsWith("set"))).toEqual([
+      "set --accept-routes=true",
+      "set --accept-routes=false",
+    ]);
+  });
+
+  test("giving up on the sudo prompt reports the refusal with the operator hint", async () => {
+    const h = await boot({
+      view: "settings",
+      fixture: { denied: true },
+      spawnCode: 1,
+    });
     await h.select("Accept routes");
     await h.enter();
     await h.waitFor("sudo tailscale set --operator=$USER");
+    expect(h.spawned).toEqual([["sudo", "-v"]]);
+    expect(h.backend.asRoot).toEqual([]);
     expect(h.frame()).toMatch(/Accept routes\s+○ off/);
   });
 
@@ -394,6 +429,25 @@ describe("settings", () => {
     await h.enter();
     await h.waitFor("Tailscale updated to 1.104.0");
     expect(h.backend.calls).toEqual(["sudo update --yes"]);
+  });
+
+  test("on Arch, Version hands over to pacman instead of tailscale update", async () => {
+    const h = await boot({
+      view: "settings",
+      fixture: { update: "1.106.4", archLinux: true },
+    });
+    await h.select("Version");
+    await h.waitFor("sudo pacman -Syu");
+    const f = h.frame();
+    expect(f).toContain("1.106.4 available");
+    expect(f).toContain("Copy command");
+    expect(f).toMatch(/Update\s+sudo pacman -Syu/);
+    expect(f).toContain("Arch-based distros");
+    expect(f).not.toMatch(/Auto-update\s/);
+    await h.enter();
+    await h.enter();
+    expect(h.backend.calls).toEqual([]);
+    expect(h.spawned).toEqual([]);
   });
 });
 
@@ -450,6 +504,20 @@ describe("sharing", () => {
     );
     await h.enter();
     await h.waitFor("No files are waiting");
+  });
+
+  test("files received through sudo are handed back to the user", async () => {
+    const h = await boot({
+      view: "sharing",
+      fixture: { denied: true, inbox: [{ name: "report.pdf", bytes: 2048 }] },
+    });
+    await h.select("Receive files");
+    await h.enter();
+    await h.waitFor(/✓ report\.pdf\s+2\.0 KB/);
+    expect(h.spawned).toEqual([["sudo", "-v"]]);
+    expect(h.backend.reclaimed).toEqual([
+      expect.stringMatching(/\/report\.pdf$/),
+    ]);
   });
 
   test("Taildrive: share a folder, rename it, stop sharing", async () => {

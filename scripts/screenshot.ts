@@ -71,7 +71,7 @@ if (!bin) {
 
 const setup = await createTestRenderer({ width, height });
 const app = new App(setup.renderer, {
-  backend: new TailscaleBackend({ bin }),
+  backend: new TailscaleBackend({ bin, sudo: "never" }),
   refreshMs: 0,
   version: VERSION,
   view,

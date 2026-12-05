@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cliError } from "../src/backend/cli";
+import { cliError, unsupported } from "../src/backend/cli";
 import { parseDnsStatus } from "../src/backend/dns";
 import { parseNetcheck } from "../src/backend/netcheck";
 import {
@@ -16,7 +16,9 @@ import {
   serveAddress,
   serveTarget,
 } from "../src/backend/share";
+import { needsRoot, sudoWantsPassword } from "../src/backend/sudo";
 import { parseStatus } from "../src/backend/tailscale";
+import { parseUpdateCheck } from "../src/backend/update";
 import {
   applyDeviceQuery,
   connectionLabel,
@@ -24,7 +26,11 @@ import {
   tailnetDevices,
   type Peer,
 } from "../src/model";
-import { FixtureBackend, NETCHECK_OUTPUT } from "./fixture";
+import {
+  ARCH_UPDATE_REFUSED,
+  FixtureBackend,
+  NETCHECK_OUTPUT,
+} from "./fixture";
 
 const res = (stderr: string, stdout = "", code = 1) => ({
   code,
@@ -426,6 +432,44 @@ describe("devices model", () => {
   });
 });
 
+describe("sudo", () => {
+  test("Tailscale's refusals that root fixes", () => {
+    expect(
+      needsRoot(
+        res(
+          "Access denied: prefs write access denied\n\nUse 'sudo tailscale set'.\nTo not require root, use 'sudo tailscale set --operator=$USER' once.\n",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      needsRoot(
+        res("getting WaitingFiles: Access denied: file access denied\n"),
+      ),
+    ).toBe(true);
+    expect(needsRoot(res("must be root; use sudo\n"))).toBe(true);
+    // The tailnet policy refuses Taildrive; root does not help.
+    expect(
+      needsRoot(
+        res(
+          'Access denied: taildrive sharing not enabled, please add the attribute "drive:share" to this node in your ACLs\' "nodeAttrs" section\n\nUse \'sudo tailscale drive list\'.\n',
+        ),
+      ),
+    ).toBe(false);
+    expect(needsRoot(res("", "{}", 0))).toBe(false);
+  });
+
+  test("sudo -n without a cached password", () => {
+    expect(sudoWantsPassword(res("sudo: a password is required\n"))).toBe(
+      true,
+    );
+    expect(
+      sudoWantsPassword(
+        res("Access denied: prefs write access denied\n\nUse 'sudo tailscale set'.\n"),
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("CLI errors", () => {
   test("access denied is found anywhere in a multi-line error and gets the operator hint", () => {
     const e = cliError(
@@ -475,5 +519,65 @@ describe("CLI errors", () => {
       "status",
     );
     expect(e.message).toBe("status: tailscaled is not running");
+  });
+});
+
+describe("tailscale update --dry-run", () => {
+  test("Arch refuses and names pacman", () => {
+    expect(parseUpdateCheck(res(ARCH_UPDATE_REFUSED))).toEqual({
+      supported: false,
+      reason:
+        "Individual package updates are not supported on Arch-based distros, only full-system updates are.",
+      command: "sudo pacman -Syu",
+    });
+  });
+
+  test("NixOS and unsupported platforms refuse without a command", () => {
+    const nix = parseUpdateCheck(
+      res(
+        "individual package updates are not supported on NixOS installations. Update your system channel or flake inputs to get the latest Tailscale version from nixpkgs.\n",
+      ),
+    );
+    expect(nix.supported).toBe(false);
+    expect(nix.command).toBeNull();
+    expect(nix.reason).toStartWith("Individual package updates");
+    expect(
+      parseUpdateCheck(
+        res(
+          "The 'update' command is not supported on this platform; see https://tailscale.com/s/client-updates\n",
+        ),
+      ).reason,
+    ).toBe("The 'update' command is not supported on this platform.");
+  });
+
+  test("versions or a root check mean tailscale update works", () => {
+    expect(
+      parseUpdateCheck(res("", "Current: 1.104.7, Latest: 1.106.4\n", 0))
+        .supported,
+    ).toBe(true);
+    expect(parseUpdateCheck(res("must be root; use sudo\n")).supported).toBe(
+      true,
+    );
+  });
+
+  test("a CLI without the update command cannot update itself", () => {
+    expect(
+      parseUpdateCheck(res("tailscale: unknown subcommand: update\n"))
+        .supported,
+    ).toBe(false);
+  });
+});
+
+describe("older Tailscale", () => {
+  test("a flag or subcommand the CLI predates is recognised", () => {
+    expect(
+      unsupported(res("flag provided but not defined: -json\nUSAGE\n", "", 2)),
+    ).toBe(true);
+    expect(unsupported(res("tailscale: unknown subcommand: get\n"))).toBe(
+      true,
+    );
+    expect(unsupported(res("Access denied: prefs read access denied\n"))).toBe(
+      false,
+    );
   });
 });
